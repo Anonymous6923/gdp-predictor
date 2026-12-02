@@ -1,0 +1,27 @@
+# Core API
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+pydantic-settings>=2.2
+
+# Data / DB
+sqlalchemy>=2.0
+alembic>=1.13
+pandas>=2.2
+httpx>=0.27
+
+# Modeling
+statsmodels>=0.14
+scikit-learn>=1.4
+scipy>=1.11
+
+# Phase 2: reporting / export
+jinja2>=3.1
+openpyxl>=3.1
+
+# Phase 2: auth / scheduling
+pyjwt>=2.8
+apscheduler>=3.10
+
+# Testing
+pytest>=8.0

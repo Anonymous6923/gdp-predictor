@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GDP Predictor — Policy Decision Support System</title>
+  <script src="/static/vendor/plotly-2.35.2.min.js" charset="utf-8"></script>
+  <script crossorigin src="/static/vendor/react.production.min.js"></script>
+  <script crossorigin src="/static/vendor/react-dom.production.min.js"></script>
+  <script src="/static/vendor/htm.umd.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #0b1220;
+      color: #CBD5E1;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    header {
+      padding: 16px 32px;
+      border-bottom: 1px solid #1f2937;
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0f172a;
+    }
+    h1 { font-size: 18px; margin: 0; color: #F8FAFC; letter-spacing: .2px; }
+    h2 { font-size: 15px; margin: 0 0 12px; color: #F8FAFC; }
+    .banner { font-size: 12px; color: #94a3b8; }
+    main { padding: 24px 32px; max-width: 1400px; margin: 0 auto; display: grid; gap: 20px; }
+    .card {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 18px 20px;
+      box-shadow: 0 1px 2px rgba(0,0,0,.4);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+    label { font-size: 13px; display: flex; flex-direction: column; gap: 6px; color: #CBD5E1; }
+    .countries { display: flex; flex-wrap: wrap; gap: 14px; }
+    .countries label { flex-direction: row; align-items: center; gap: 6px; }
+    button {
+      padding: 8px 14px; border-radius: 8px; border: 1px solid #2563eb;
+      background: #2563eb; color: #f8fafc; cursor: pointer; font-weight: 600;
+    }
+    button.secondary { background: transparent; color: #CBD5E1; border-color: #334155; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    input[type=range] { width: 170px; accent-color: #2563eb; }
+    input[type=number], input[type=text] {
+      background: #0b1220; border: 1px solid #334155; color: #F8FAFC;
+      border-radius: 8px; padding: 8px 10px; width: 140px;
+    }
+    #chart { width: 100%; height: 420px; }
+    #attrib-chart { width: 100%; height: 300px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    @media (max-width: 900px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 16px 18px; }
+    .kpi .label { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: #64748b; }
+    .kpi .value { font-size: 26px; font-weight: 700; color: #F8FAFC; margin-top: 6px; }
+    .kpi .sub { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; width: fit-content; }
+    .pos { background: #16a34a22; color: #4ade80; }
+    .neg { background: #dc262622; color: #f87171; }
+    .warn { background: #ca8a0422; color: #facc15; }
+    .neutral { background: #334155; color: #cbd5e1; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+    .pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 900px) { .pillars { grid-template-columns: 1fr; } }
+    .pillar { background: #0b1220; border: 1px solid #1f2937; border-radius: 10px; padding: 14px; }
+    .pillar .name { font-size: 13px; color: #94a3b8; margin-bottom: 8px; }
+    .brief { font-size: 13px; color: #CBD5E1; line-height: 1.5; }
+    .brief strong { color: #F8FAFC; }
+    ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .scenario-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 900px) { .scenario-grid { grid-template-columns: 1fr; } }
+    .metric { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px dashed #1f2937; }
+    .metric:last-child { border-bottom: none; }
+    .metric span:first-child { color: #94a3b8; }
+    .err { border-color: #dc2626 !important; color: #f87171 !important; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const { useState, useEffect, useCallback } = React;
+    const html = htm.bind(React.createElement);
+    const API = "/api/v1";
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || json.error || ("HTTP " + res.status));
+      if (json.error) throw new Error(json.error);
+      return json.data;
+    }
+    const post = (path, body) => api(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+
+    function histAvgGrowth(fc) {
+      if (!fc) return null;
+      const g = fc.history.filter(h => h.gdp != null).map(h => h.gdp);
+      const rates = [];
+      for (let i = 1; i < g.length; i++) if (g[i - 1]) rates.push((g[i] / g[i - 1] - 1) * 100);
+      return rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
+    }
+    function forecastAvgGrowth(fc) {
+      if (!fc) return null;
+      const hist = fc.history.filter(h => h.gdp != null);
+      let prev = hist.length ? hist[hist.length - 1].gdp : null;
+      const rates = [];
+      for (const f of fc.forecast) {
+        if (prev) rates.push((f.predicted_gdp / prev - 1) * 100);
+        prev = f.predicted_gdp;
+      }
+      return rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
+    }
+    function latest(fc, key) {
+      if (!fc) return null;
+      for (let i = fc.history.length - 1; i >= 0; i--) if (fc.history[i][key] != null) return fc.history[i][key];
+      return null;
+    }
+    const fmtPct = (v) => (v == null ? "—" : v.toFixed(2) + "%");
+    const fmtUsd = (v) => (v == null ? "—" : "$" + (v / 1e9).toFixed(2) + "B");
+
+    function App() {
+      const [countries, setCountries] = useState([]);
+      const [selected, setSelected] = useState(["USA"]);
+      const [forecasts, setForecasts] = useState({});
+      const [decision, setDecision] = useState(null);
+      const [health, setHealth] = useState(null);
+      const [shocks, setShocks] = useState({ oil_price_shock: 0, interest_rate_shock: 0, gov_spend_shock: 0 });
+      const [scenario, setScenario] = useState(null);
+      const [attribution, setAttribution] = useState(null);
+      const [comparison, setComparison] = useState(null);
+      const [target, setTarget] = useState("6.5");
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState(null);
+
+      useEffect(() => {
+        api(API + "/countries").then(setCountries).catch(e => setError(e.message));
+        api(API + "/health").then(setHealth).catch(() => {});
+      }, []);
+
+      const load = useCallback(async (iso3s) => {
+        if (!iso3s.length) { setForecasts({}); setDecision(null); setScenario(null); setAttribution(null); setComparison(null); return; }
+        setBusy(true); setError(null);
+        try {
+          const entries = await Promise.all(iso3s.map(async iso => [iso, await api(`${API}/countries/${iso}/forecast?horizon=5`)]));
+          setForecasts(Object.fromEntries(entries));
+          setDecision(await api(`${API}/decision/${iso3s[0]}`));
+          setScenario(null); setAttribution(null); setComparison(null);
+        } catch (e) { setError(e.message); } finally { setBusy(false); }
+      }, []);
+
+      useEffect(() => { load(selected); }, [selected, load]);
+
+      const toggle = (iso) => setSelected(prev => prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]);
+
+      const refreshAnalytics = async (iso3, sh, tgt) => {
+        const [attr, comp] = await Promise.all([
+          post(API + "/explain", { iso3, shocks: sh }),
+          post(API + "/compare-scenarios", { iso3, shocks: sh, target_growth: tgt == null ? null : +tgt }),
+        ]);
+        setAttribution(attr);
+        setComparison(comp);
+      };
+
+      const runScenario = async () => {
+        if (!selected.length) return;
+        setBusy(true); setError(null);
+        try {
+          const iso = selected[0];
+          const scen = await post(API + "/scenario", { iso3: iso, shocks });
+          setScenario(scen);
+          await refreshAnalytics(iso, shocks, target);
+        } catch (e) { setError(e.message); } finally { setBusy(false); }
+      };
+
+      const runOptimize = async () => {
+        if (!selected.length) return;
+        setBusy(true); setError(null);
+        try {
+          const iso = selected[0];
+          const res = await post(API + "/optimize", { iso3: iso, target_growth: +target, oil_price_shock: shocks.oil_price_shock });
+          const next = { ...shocks, interest_rate_shock: res.rate_delta, gov_spend_shock: res.spend_delta };
+          setShocks(next);
+          const scen = await post(API + "/scenario", { iso3: iso, shocks: next });
+          setScenario(scen);
+          await refreshAnalytics(iso, next, target);
+        } catch (e) { setError(e.message); } finally { setBusy(false); }
+      };
+
+      const clearScenario = () => { setScenario(null); setAttribution(null); setComparison(null); };
+
+      const iso = selected[0];
+      const fc = iso ? forecasts[iso] : null;
+      const fcAvg = forecastAvgGrowth(fc);
+      const hAvg = histAvgGrowth(fc);
+      const gap = (fcAvg != null && hAvg != null) ? fcAvg - hAvg : null;
+      const stance = decision ? decision.stance : null;
+      const inflation = latest(fc, "inflation");
+
+      const stanceBadge = stance ? html`<span className=${"badge " + (stance === "expansionary" ? "pos" : stance === "contractionary" ? "neg" : "warn")}>${stance.toUpperCase()}</span>` : null;
+      const gapBadge = gap == null ? null : html`<span className=${"badge " + (gap >= 0.5 ? "pos" : gap <= -0.5 ? "neg" : "warn")}>${gap >= 0 ? "+" : ""}${gap.toFixed(2)} pp</span>`;
+
+      const growthMomentum = gap == null ? { cls: "neutral", txt: "No data" } :
+        gap >= 0.5 ? { cls: "pos", txt: "Accelerating" } : gap <= -0.5 ? { cls: "neg", txt: "Decelerating" } : { cls: "warn", txt: "Stable" };
+      const inflPressure = inflation == null ? { cls: "neutral", txt: "No data" } :
+        inflation > 6 ? { cls: "neg", txt: "High" } : inflation < 2 ? { cls: "pos", txt: "Low" } : { cls: "warn", txt: "Moderate" };
+      const oilAbs = Math.abs(shocks.oil_price_shock);
+      const extShock = oilAbs > 25 ? { cls: "neg", txt: "High" } : oilAbs > 10 ? { cls: "warn", txt: "Moderate" } : { cls: "pos", txt: "Low" };
+
+      const fiscalBrief = decision ? (decision.actions.find(a => a.action === "Fiscal") || {}).detail : null;
+      const monetaryBrief = decision ? (decision.actions.find(a => a.action === "Monetary") || {}).detail : null;
+
+      return html`
+        <header>
+          <h1>Policy Decision Support System — 5-Year GDP Forecast</h1>
+          <div className="banner">
+            ${health ? html`status: ${health.status} · model v${health.version}` : "connecting…"}
+          </div>
+        </header>
+        <main>
+          ${error && html`<div className="card err">${error}</div>`}
+
+          <section className="card">
+            <div className="countries">
+              ${countries.map(c => html`
+                <label key=${c.iso3}>
+                  <input type="checkbox" checked=${selected.includes(c.iso3)} onChange=${() => toggle(c.iso3)} />
+                  ${c.name} (${c.iso3})
+                </label>`)}
+            </div>
+            <p className="muted">${busy ? "Loading…" : "Select one or more countries to compare."}</p>
+          </section>
+
+          <div className="kpi-grid">
+            <div className="kpi">
+              <div className="label">5-Yr Avg Growth</div>
+              <div className="value">${fmtPct(fcAvg)}</div>
+              <div className="sub">forecast horizon 5 years</div>
+            </div>
+            <div className="kpi">
+              <div className="label">vs. Historical Gap</div>
+              <div className="value">${gapBadge || "—"}</div>
+              <div className="sub">historical avg ${fmtPct(hAvg)}</div>
+            </div>
+            <div className="kpi">
+              <div className="label">Policy Stance</div>
+              <div className="value">${stanceBadge || "—"}</div>
+              <div className="sub">${decision ? decision.confidence + " confidence" : "no decision"}</div>
+            </div>
+          </div>
+
+          <div className="grid2">
+            <section className="card">
+              <h2>Forecast &amp; Fan Chart</h2>
+              <${Chart} forecasts=${forecasts} scenario=${scenario} selected=${selected} />
+            </section>
+
+            <section className="card">
+              <h2>3-Pillar Policy Risk Matrix</h2>
+              <div className="pillars">
+                <div className="pillar">
+                  <div className="name">Growth Momentum</div>
+                  <span className=${"badge " + growthMomentum.cls}>${growthMomentum.txt}</span>
+                </div>
+                <div className="pillar">
+                  <div className="name">Inflation Pressure</div>
+                  <span className=${"badge " + inflPressure.cls}>${inflPressure.txt}</span>
+                </div>
+                <div className="pillar">
+                  <div className="name">External Shock Risk</div>
+                  <span className=${"badge " + extShock.cls}>${extShock.txt}</span>
+                </div>
+              </div>
+              <div className="brief" style=${{ marginTop: "14px" }}>
+                <p><strong>Fiscal:</strong> ${fiscalBrief || "—"}</p>
+                <p><strong>Monetary:</strong> ${monetaryBrief || "—"}</p>
+              </div>
+            </section>
+          </div>
+
+            <section className="card">
+              <h2>Driver Attribution (pp contribution to 5-Yr Avg Growth)</h2>
+              ${attribution ? html`<${AttributionChart} data=${attribution} />` : html`<p className="muted">Run a scenario to see drivers.</p>`}
+            </section>
+
+          <section className="card">
+            <h2>Scenario Engine (what-if) &amp; Goal-Seeker</h2>
+            <div className="row">
+              <label>Oil price ±% (${shocks.oil_price_shock})
+                <input type="range" min="-50" max="100" step="5" value=${shocks.oil_price_shock}
+                  onChange=${e => setShocks({ ...shocks, oil_price_shock: +e.target.value })} /></label>
+              <label>Interest rate ±pp (${shocks.interest_rate_shock})
+                <input type="range" min="-5" max="5" step="0.5" value=${shocks.interest_rate_shock}
+                  onChange=${e => setShocks({ ...shocks, interest_rate_shock: +e.target.value })} /></label>
+              <label>Gov spend ±% GDP (${shocks.gov_spend_shock})
+                <input type="range" min="-5" max="5" step="0.5" value=${shocks.gov_spend_shock}
+                  onChange=${e => setShocks({ ...shocks, gov_spend_shock: +e.target.value })} /></label>
+              <button onClick=${runScenario} disabled=${busy || !selected.length}>Run scenario</button>
+              <button className="secondary" onClick=${clearScenario}>Clear</button>
+            </div>
+            <div className="row" style=${{ marginTop: "16px" }}>
+              <label>Target 5-Yr Avg Growth (%)
+                <input type="number" step="0.1" value=${target} onChange=${e => setTarget(e.target.value)} /></label>
+              <button onClick=${runOptimize} disabled=${busy || !selected.length}>Find Optimal Policy Mix</button>
+              ${comparison && comparison.optimize && html`<span className="muted">${comparison.optimize.message}</span>`}
+            </div>
+          </section>
+
+          ${comparison && html`
+            <section className="card">
+              <h2>Comparative Scenario Analysis</h2>
+              <div className="scenario-grid">
+                ${["baseline", "active", "optimized"].map(k => {
+                  const m = comparison[k];
+                  const cls = k === "baseline" ? "neutral" : k === "active" ? "warn" : "pos";
+                  const label = k === "baseline" ? "Baseline" : k === "active" ? "Active Scenario" : "Optimized Policy";
+                  return html`
+                    <div className="pillar" key=${k}>
+                      <div className="name"><span className=${"badge " + cls}>${label}</span></div>
+                      <div className="metric"><span>5-Yr Avg Growth</span><strong>${fmtPct(m.avg_growth)}</strong></div>
+                      <div className="metric"><span>Cumulative GDP</span><strong>${fmtUsd(m.cumulative_gdp)}</strong></div>
+                      <div className="metric"><span>Inflation Est.</span><strong>${fmtPct(m.inflation)}</strong></div>
+                      <div className="metric"><span>Risk Score</span><strong>${m.risk_score.toFixed(1)} / 100</strong></div>
+                    </div>`;
+                })}
+              </div>
+            </section>`}
+        </main>
+      `;
+    }
+
+    function Chart({ forecasts, scenario, selected }) {
+      useEffect(() => {
+        const traces = [];
+        const colors = ["#2563eb", "#16a34a", "#dc2626", "#ca8a04", "#7c3aed"];
+        selected.forEach((iso, idx) => {
+          const fc = forecasts[iso];
+          if (!fc) return;
+          const color = colors[idx % colors.length];
+          const hist = fc.history.filter(h => h.gdp != null);
+          traces.push({ x: hist.map(h => h.year), y: hist.map(h => h.gdp), mode: "lines", name: iso + " actual", line: { color, width: 2 } });
+
+          const years = fc.forecast.map(f => f.year);
+          const mean = fc.forecast.map(f => f.predicted_gdp);
+          const up95 = fc.forecast.map(f => f.ci_upper);
+          const lo95 = fc.forecast.map(f => f.ci_lower);
+          traces.push({ x: years, y: up95, mode: "lines", line: { width: 0 }, showlegend: false, hoverinfo: "skip" });
+          traces.push({ x: years, y: lo95, mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(color, 0.12), name: iso + " 95% CI" });
+          const up68 = fc.forecast.map(f => f.ci68_upper);
+          const lo68 = fc.forecast.map(f => f.ci68_lower);
+          traces.push({ x: years, y: up68, mode: "lines", line: { width: 0 }, showlegend: false, hoverinfo: "skip" });
+          traces.push({ x: years, y: lo68, mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(color, 0.25), name: iso + " 68% CI" });
+          traces.push({ x: years, y: mean, mode: "lines", name: iso + " forecast", line: { color, width: 2, dash: "dot" } });
+        });
+        if (scenario && forecasts[scenario.iso3]) {
+          traces.push({ x: scenario.scenario_forecast.map(f => f.year), y: scenario.scenario_forecast.map(f => f.predicted_gdp), mode: "lines", name: "scenario", line: { color: "#e2e8f0", width: 2, dash: "dash" } });
+        }
+        Plotly.react("chart", traces, {
+          margin: { t: 10, r: 10, b: 40, l: 60 },
+          paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+          font: { color: "#CBD5E1" },
+          xaxis: { title: "Year", gridcolor: "#1f2937" }, yaxis: { title: "GDP (current US$)", gridcolor: "#1f2937" },
+          legend: { orientation: "h", y: -0.2 },
+        }, { responsive: true, displayModeBar: false });
+      }, [forecasts, scenario, selected]);
+      return html`<div id="chart"></div>`;
+    }
+
+    function AttributionChart({ data }) {
+      useEffect(() => {
+        const labels = data.drivers.map(d => d.variable);
+        const vals = data.drivers.map(d => d.pp);
+        const colors = vals.map(v => v >= 0 ? "#16a34a" : "#dc2626");
+        const trace = [{
+          type: "bar", x: vals, y: labels, orientation: "h", marker: { color: colors },
+          text: vals.map(v => (v >= 0 ? "+" : "") + v.toFixed(2) + " pp"),
+          textposition: "outside", name: "pp contribution",
+        }];
+        Plotly.react("attrib-chart", trace, {
+          margin: { t: 10, r: 40, b: 30, l: 130 },
+          paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+          font: { color: "#CBD5E1" },
+          xaxis: { title: "Contribution (pp)", gridcolor: "#1f2937", zeroline: true, zerolinecolor: "#475569" },
+          yaxis: { automargin: true },
+        }, { responsive: true, displayModeBar: false });
+      }, [data]);
+      return html`<div id="attrib-chart"></div>`;
+    }
+
+    function hexA(hex, a) {
+      const h = hex.replace("#", "");
+      const r = parseInt(h.substring(0, 2), 16), g = parseInt(h.substring(2, 4), 16), b = parseInt(h.substring(4, 6), 16);
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+  </script>
+</body>
+</html>

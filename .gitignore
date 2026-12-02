@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Env / secrets
+.env
+*.db
+*.sqlite3
+
+# Caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Data artifacts
+data/cache/
+*.joblib
+
+# Node (if Vite migration later)
+node_modules/
+frontend/dist/
+
+# OS
+.DS_Store
+Thumbs.db
